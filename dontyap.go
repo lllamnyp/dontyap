@@ -19,7 +19,7 @@ const ClassDefault Class = "default"
 
 // knownClasses gates config validation; registering a class here is step one
 // of adding a classifier.
-var knownClasses = map[Class]bool{ClassDefault: true}
+var knownClasses = map[Class]bool{ClassDefault: true, ClassHeader: true, ClassDocfile: true}
 
 // FileInfo bundles what classifiers and rules may need about one source file.
 type FileInfo struct {
@@ -39,11 +39,9 @@ type Block struct {
 
 func (b Block) Lines() int { return b.EndLine - b.StartLine + 1 }
 
-// Classifier assigns a class to a comment group.
+// Classifier assigns a class to a comment group, or returns "" to let the
+// next classifier in the chain decide.
 type Classifier func(fi FileInfo, g *ast.CommentGroup) Class
-
-// defaultClassifier is the MVP's only classifier: everything is one class.
-func defaultClassifier(FileInfo, *ast.CommentGroup) Class { return ClassDefault }
 
 // Finding is one rule violation. Position/EndPosition are resolved for
 // reporting; Pos/End feed go/analysis diagnostics.
@@ -61,7 +59,7 @@ type Finding struct {
 // under fset. src must be the bytes the file was parsed from.
 func AnalyzeFile(fset *token.FileSet, file *ast.File, src []byte, cfg Config) []Finding {
 	fi := FileInfo{Fset: fset, File: file, Src: src}
-	blocks := blocksOf(fi, defaultClassifier)
+	blocks := blocksOf(fi, classify)
 	findings := checkBlockLines(fi, blocks, cfg)
 	findings = append(findings, checkRatio(fi, fileWindows(fi, blocks), cfg)...)
 	sort.Slice(findings, func(i, j int) bool {

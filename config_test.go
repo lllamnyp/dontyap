@@ -54,9 +54,24 @@ func TestParseConfig(t *testing.T) {
 			wantErr: "unknown field",
 		},
 		{
+			name: "header and docfile classes accepted",
+			json: `{"classes": {"header": {"excludeFromRatio": false}, "docfile": {"maxBlockLines": 20}}}`,
+			check: func(t *testing.T, c Config) {
+				if c.excludeFromRatio(ClassHeader) {
+					t.Error("header still excluded from ratio")
+				}
+				if got := c.maxBlockLines(ClassDocfile); got != 20 {
+					t.Errorf("maxBlockLines(docfile) = %d, want 20", got)
+				}
+				if !c.excludeFromRatio(ClassDocfile) {
+					t.Error("docfile lost its default ratio exclusion")
+				}
+			},
+		},
+		{
 			name:    "unknown class",
-			json:    `{"classes": {"header": {"maxBlockLines": 0}}}`,
-			wantErr: `unknown class "header"`,
+			json:    `{"classes": {"yapfile": {"maxBlockLines": 0}}}`,
+			wantErr: `unknown class "yapfile"`,
 		},
 		{
 			name:    "negative budget",

@@ -12,7 +12,8 @@ import (
 // ClassConfig holds per-class budgets. Pointer fields distinguish "not set"
 // (inherit the default) from an explicit 0 (rule disabled).
 type ClassConfig struct {
-	MaxBlockLines *int `json:"maxBlockLines,omitempty"`
+	MaxBlockLines    *int  `json:"maxBlockLines,omitempty"`
+	ExcludeFromRatio *bool `json:"excludeFromRatio,omitempty"`
 }
 
 type RatioConfig struct {
@@ -25,11 +26,16 @@ type Config struct {
 	Ratio   RatioConfig           `json:"ratio,omitzero"`
 }
 
-// DefaultConfig allows 10-line blocks and a 0.5 ratio over the whole file.
+// DefaultConfig allows 10-line blocks and a 0.5 ratio over the whole file;
+// license headers and doc-only files are unlimited and stay out of the ratio.
 func DefaultConfig() Config {
 	return Config{
-		Classes: map[Class]ClassConfig{ClassDefault: {MaxBlockLines: new(10)}},
-		Ratio:   RatioConfig{Max: new(0.5), Window: "file"},
+		Classes: map[Class]ClassConfig{
+			ClassDefault: {MaxBlockLines: new(10)},
+			ClassHeader:  {MaxBlockLines: new(0), ExcludeFromRatio: new(true)},
+			ClassDocfile: {MaxBlockLines: new(0), ExcludeFromRatio: new(true)},
+		},
+		Ratio: RatioConfig{Max: new(0.5), Window: "file"},
 	}
 }
 
@@ -67,14 +73,17 @@ func (c *Config) merge(o Config) error {
 		if !knownClasses[class] {
 			return fmt.Errorf("unknown class %q (known: %s)", class, knownClassNames())
 		}
+		base := c.Classes[class]
 		if cc.MaxBlockLines != nil {
 			if *cc.MaxBlockLines < 0 {
 				return fmt.Errorf("class %q: maxBlockLines must be >= 0", class)
 			}
-			base := c.Classes[class]
 			base.MaxBlockLines = cc.MaxBlockLines
-			c.Classes[class] = base
 		}
+		if cc.ExcludeFromRatio != nil {
+			base.ExcludeFromRatio = cc.ExcludeFromRatio
+		}
+		c.Classes[class] = base
 	}
 	if o.Ratio.Max != nil {
 		if *o.Ratio.Max < 0 {
@@ -110,6 +119,18 @@ func (c Config) maxBlockLines(cl Class) int {
 		return *cc.MaxBlockLines
 	}
 	return 0
+}
+
+// excludeFromRatio resolves whether a class's comment lines stay out of the
+// ratio numerator, falling back to the default class.
+func (c Config) excludeFromRatio(cl Class) bool {
+	if cc, ok := c.Classes[cl]; ok && cc.ExcludeFromRatio != nil {
+		return *cc.ExcludeFromRatio
+	}
+	if cc, ok := c.Classes[ClassDefault]; ok && cc.ExcludeFromRatio != nil {
+		return *cc.ExcludeFromRatio
+	}
+	return false
 }
 
 func (c Config) ratioMax() float64 {
