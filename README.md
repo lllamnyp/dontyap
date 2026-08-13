@@ -1,0 +1,84 @@
+# dontyap
+
+Don't Yap! — a linter that keeps Go comments terse. Comments that ramble,
+restate the code, or bury the one useful sentence in a paragraph are defects;
+dontyap makes two of them mechanically detectable:
+
+- **max-block-lines** — a comment block longer than its line budget.
+- **max-ratio** — a file whose comment-to-code line ratio is too high.
+
+## Install
+
+```
+go install github.com/lllamnyp/dontyap/cmd/dontyap@latest
+```
+
+## Usage
+
+```
+dontyap ./...
+dontyap -format json pkg file.go
+```
+
+Directories are walked recursively; `dir/...` works too. `vendor`,
+`testdata`, and dot or underscore directories are skipped, as the go tool
+does; explicitly named paths are always linted.
+
+Exit codes: 0 clean, 1 findings, 2 error (bad flags or config, unreadable or
+unparsable file).
+
+### Flags
+
+| flag | default | meaning |
+|---|---|---|
+| `-config` | `.dontyap.json` if present | config file |
+| `-format` | `text` | `text` (`file:line:col: message [rule]`) or `json` |
+| `-max-block-lines` | 10 | budget for the default class, 0 disables |
+| `-max-ratio` | 0.5 | ratio limit, 0 disables |
+
+Flags override the config file.
+
+## Config
+
+```json
+{
+  "classes": {
+    "default": { "maxBlockLines": 8 }
+  },
+  "ratio": { "max": 0.4, "window": "file" }
+}
+```
+
+Omitted keys keep their defaults; an explicit 0 disables the rule. Budgets
+are per **class** of comment. The MVP has a single class, `default`, applied
+to every comment; the roadmap adds license headers, godoc, and inline
+comments as classes with their own budgets — each is a classifier plus a
+config key, not a rewrite.
+
+## What is measured
+
+**A block** is go/ast's comment group: adjacent comments with no blank line
+and no code token between them. A blank line or any code splits blocks
+(a trailing comment is its own block); indentation does not. This matches
+how godoc decides what a doc comment is. Block length is physical lines
+spanned.
+
+**The ratio** is comment lines over code lines, computed per file. A comment
+line bears part of a comment block; a code line bears at least one
+non-comment token (a multi-line raw string is code on every line it spans); a
+line with code and a trailing comment counts as both; blank lines are
+neither. The window is a config key because per-declaration windows are on
+the roadmap.
+
+## go/analysis
+
+`analyzer.New(cfg)` and the flag-driven `analyzer.Analyzer` wrap the engine
+as a `*analysis.Analyzer` for vet-style drivers and golangci-lint custom
+plugins. The root package is pure stdlib; only the adapter imports x/tools.
+
+## Roadmap (deliberately not in the MVP)
+
+Classification before judgment: license headers (exempt), `doc.go` files
+(ratio meaningless there), godoc (bigger budget), inline comments (smallest
+budget), directives like `//go:generate` (exempt); `//dontyap:ignore`
+suppression; per-declaration ratio windows.
