@@ -6,11 +6,13 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"go/ast"
 	"go/parser"
 	"go/token"
 	"io"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 
@@ -29,6 +31,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		format     = fl.String("format", "text", "output format: text or json")
 		maxBlock   = fl.Int("max-block-lines", -1, "max comment-block lines for the default class, 0 disables")
 		maxRatio   = fl.Float64("max-ratio", -1, "max comment-to-code ratio, 0 disables")
+		includeGen = fl.Bool("include-generated", false, "lint generated files too")
 	)
 	fl.Usage = func() {
 		fmt.Fprintln(stderr, "usage: dontyap [flags] <file|dir|dir/...>...")
@@ -65,11 +68,18 @@ func run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "dontyap: %v\n", err)
 		return 2
 	}
+	gitGen := map[string]bool{}
+	if !*includeGen {
+		gitGen = generatedByGitattributes(files)
+	}
 
 	fset := token.NewFileSet()
 	var findings []dontyap.Finding
 	failed := false
 	for _, name := range files {
+		if gitGen[name] {
+			continue
+		}
 		src, err := os.ReadFile(name)
 		if err != nil {
 			fmt.Fprintf(stderr, "dontyap: %v\n", err)
@@ -80,6 +90,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 		if err != nil {
 			fmt.Fprintf(stderr, "dontyap: %v\n", err)
 			failed = true
+			continue
+		}
+		if !*includeGen && ast.IsGenerated(f) {
 			continue
 		}
 		findings = append(findings, dontyap.AnalyzeFile(fset, f, src, cfg)...)
@@ -150,6 +163,28 @@ func collectFiles(args []string) ([]string, error) {
 		}
 	}
 	return files, nil
+}
+
+// generatedByGitattributes asks git which files carry linguist-generated.
+// Without git, outside a repository, or on any error, nothing is skipped.
+func generatedByGitattributes(files []string) map[string]bool {
+	if len(files) == 0 {
+		return nil
+	}
+	cmd := exec.Command("git", "check-attr", "-z", "linguist-generated", "--stdin")
+	cmd.Stdin = strings.NewReader(strings.Join(files, "\x00") + "\x00")
+	out, err := cmd.Output()
+	if err != nil {
+		return nil
+	}
+	gen := make(map[string]bool)
+	fields := strings.Split(string(out), "\x00")
+	for i := 0; i+2 < len(fields); i += 3 {
+		if v := fields[i+2]; v == "set" || v == "true" {
+			gen[fields[i]] = true
+		}
+	}
+	return gen
 }
 
 // skipDir mirrors go tool conventions: vendor, testdata, and dot or

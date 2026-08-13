@@ -3,6 +3,7 @@
 package analyzer
 
 import (
+	"go/ast"
 	"os"
 
 	"golang.org/x/tools/go/analysis"
@@ -42,7 +43,7 @@ func newDefault() *analysis.Analyzer {
 func run(pass *analysis.Pass, cfg dontyap.Config) (any, error) {
 	for _, file := range pass.Files {
 		tf := pass.Fset.File(file.Pos())
-		if tf == nil {
+		if tf == nil || ast.IsGenerated(file) {
 			continue
 		}
 		src, err := readFile(pass, tf.Name())
