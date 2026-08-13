@@ -13,6 +13,9 @@ dontyap makes two of them mechanically detectable:
 go install github.com/lllamnyp/dontyap/cmd/dontyap@latest
 ```
 
+Prebuilt linux and macOS binaries (amd64, arm64) are on the
+[releases page](https://github.com/lllamnyp/dontyap/releases).
+
 ## Usage
 
 ```
@@ -22,7 +25,12 @@ dontyap -format json pkg file.go
 
 Directories are walked recursively; `dir/...` works too. `vendor`,
 `testdata`, and dot or underscore directories are skipped, as the go tool
-does; explicitly named paths are always linted.
+does; explicitly named paths are always walked.
+
+Generated files are skipped: those with the standard
+`// Code generated ... DO NOT EDIT.` marker, and — when running inside a git
+repository — those with the `linguist-generated` attribute in
+`.gitattributes`. `-include-generated` lints them anyway.
 
 Exit codes: 0 clean, 1 findings, 2 error (bad flags or config, unreadable or
 unparsable file).
@@ -35,6 +43,7 @@ unparsable file).
 | `-format` | `text` | `text` (`file:line:col: message [rule]`) or `json` |
 | `-max-block-lines` | 10 | budget for the default class, 0 disables |
 | `-max-ratio` | 0.5 | ratio limit, 0 disables |
+| `-include-generated` | off | lint generated files too |
 
 Flags override the config file.
 
@@ -43,17 +52,27 @@ Flags override the config file.
 ```json
 {
   "classes": {
-    "default": { "maxBlockLines": 8 }
+    "default": { "maxBlockLines": 8 },
+    "header": { "excludeFromRatio": false },
+    "docfile": { "maxBlockLines": 40 }
   },
   "ratio": { "max": 0.4, "window": "file" }
 }
 ```
 
-Omitted keys keep their defaults; an explicit 0 disables the rule. Budgets
-are per **class** of comment. The MVP has a single class, `default`, applied
-to every comment; the roadmap adds license headers, godoc, and inline
-comments as classes with their own budgets — each is a classifier plus a
-config key, not a rewrite.
+Omitted keys keep their defaults; an explicit `maxBlockLines: 0` means
+unlimited. Every comment block is **classified** before it is judged, and
+budgets are per class:
+
+| class | matches | maxBlockLines | excludeFromRatio |
+|---|---|---|---|
+| `header` | the file's first comment group, above the package clause, with copyright or license wording | 0 (unlimited) | true |
+| `docfile` | every block in a file whose only code is the package clause (`doc.go` and friends) | 0 (unlimited) | true |
+| `default` | everything else | 10 | false |
+
+Classes with `excludeFromRatio` keep their comment lines out of the ratio
+numerator. The roadmap adds godoc and inline comments as further classes —
+each is a classifier plus a config key, not a rewrite.
 
 ## What is measured
 
@@ -70,15 +89,33 @@ line with code and a trailing comment counts as both; blank lines are
 neither. The window is a config key because per-declaration windows are on
 the roadmap.
 
+## Recipes
+
+Lint only the files the last commit touched (`--diff-filter=d` drops deleted
+files; `xargs -r` copes with an empty list):
+
+```
+git diff --name-only --diff-filter=d HEAD~1 -- '*.go' | xargs -r dontyap
+```
+
+Lint what you are about to commit:
+
+```
+git diff --cached --name-only --diff-filter=d -- '*.go' | xargs -r dontyap
+```
+
+Gate CI: `dontyap ./...` exits 1 on findings, and the text output is the
+`file:line:col:` convention CI annotators understand. `-format json` feeds
+anything richer.
+
 ## go/analysis
 
 `analyzer.New(cfg)` and the flag-driven `analyzer.Analyzer` wrap the engine
 as a `*analysis.Analyzer` for vet-style drivers and golangci-lint custom
 plugins. The root package is pure stdlib; only the adapter imports x/tools.
 
-## Roadmap (deliberately not in the MVP)
+## Roadmap
 
-Classification before judgment: license headers (exempt), `doc.go` files
-(ratio meaningless there), godoc (bigger budget), inline comments (smallest
-budget), directives like `//go:generate` (exempt); `//dontyap:ignore`
-suppression; per-declaration ratio windows.
+More classes: godoc (bigger budget), inline comments (smallest budget),
+directives like `//go:generate` (exempt); `//dontyap:ignore` suppression;
+per-declaration ratio windows.
