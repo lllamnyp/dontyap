@@ -44,6 +44,8 @@ unparsable file).
 | `-max-block-lines` | 10 | budget for the default class, 0 disables |
 | `-max-ratio` | 0.5 | ratio limit, 0 disables |
 | `-include-generated` | off | lint generated files too |
+| `-diff` | off | judge only the changes since a git revision or range |
+| `-diff-file` | off | judge only the changes in a unified diff, `-` for stdin |
 
 Flags override the config file.
 
@@ -89,24 +91,51 @@ line with code and a trailing comment counts as both; blank lines are
 neither. The window is a config key because per-declaration windows are on
 the roadmap.
 
+## Diff mode
+
+`-diff <rev>` (or `-diff-file`) judges only what a change did, so dontyap
+can gate new yapping in a codebase whose history would never pass. Comment
+blocks are reported only when the change touched them. The ratio dispatches
+per file:
+
+- **New or fully rewritten files** are judged as whole files.
+- **Comment-only changes** slide as long as the whole file stays compliant.
+- **Changes adding both code and comments** are judged on their own added
+  lines: +5 comment lines on +50 code lines passes even in a yappy file,
+  +50 on +3 is flagged even in a clean one.
+
+Without path arguments, diff mode lints every changed `.go` file. One
+`ratio.max` governs both the file and the change judgment. Diff mode is a
+CLI concern: the go/analysis adapter stays whole-file, since drivers like
+golangci-lint layer their own new-code filtering on top.
+
 ## Recipes
 
-Lint only the files the last commit touched (`--diff-filter=d` drops deleted
-files; `xargs -r` copes with an empty list):
+Judge the uncommitted work, everything since a branch point, or exactly one
+commit:
+
+```
+dontyap -diff HEAD
+dontyap -diff origin/main
+dontyap -diff 'HEAD~1..HEAD'
+```
+
+Judge what you are about to commit:
+
+```
+git diff --cached -U0 | dontyap -diff-file -
+```
+
+Gate CI: `dontyap ./...` (or `-diff "$BASE_SHA"` for change-only gating)
+exits 1 on findings, and the text output is the `file:line:col:` convention
+CI annotators understand. `-format json` feeds anything richer.
+
+To lint changed files *in full* rather than judging the change, feed the
+file list instead:
 
 ```
 git diff --name-only --diff-filter=d HEAD~1 -- '*.go' | xargs -r dontyap
 ```
-
-Lint what you are about to commit:
-
-```
-git diff --cached --name-only --diff-filter=d -- '*.go' | xargs -r dontyap
-```
-
-Gate CI: `dontyap ./...` exits 1 on findings, and the text output is the
-`file:line:col:` convention CI annotators understand. `-format json` feeds
-anything richer.
 
 ## go/analysis
 
