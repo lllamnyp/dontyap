@@ -322,6 +322,111 @@ func TestAnalyzeClasses(t *testing.T) {
 	}
 }
 
+// lines builds an added-line set.
+func lines(ls ...int) map[int]bool {
+	m := make(map[int]bool)
+	for _, l := range ls {
+		m[l] = true
+	}
+	return m
+}
+
+func TestAnalyzeDiff(t *testing.T) {
+	tests := []struct {
+		name    string
+		src     string
+		cfg     Config
+		added   map[int]bool
+		want    []wantFinding
+		message string
+	}{
+		{
+			name:  "untouched over-budget block is filtered",
+			src:   "package p\n\n// a\n// b\n// c\nvar x = 1\n",
+			cfg:   cfgWith(2, 0),
+			added: lines(6),
+			want:  nil,
+		},
+		{
+			name:  "touched over-budget block is reported",
+			src:   "package p\n\n// a\n// b\n// c\nvar x = 1\n",
+			cfg:   cfgWith(2, 0),
+			added: lines(4),
+			want:  []wantFinding{{RuleBlockLines, 3}},
+		},
+		{
+			name:    "new file is judged as a whole",
+			src:     "package p\n\n// a\n// b\n// c\nvar x = 1\n",
+			cfg:     cfgWith(0, 0.5),
+			added:   lines(1, 2, 3, 4, 5, 6),
+			want:    []wantFinding{{RuleRatio, 1}},
+			message: "comment-to-code ratio 1.50",
+		},
+		{
+			name:  "comment-only change slides while the file is compliant",
+			src:   "package p\nvar a = 1\nvar b = 1\nvar c = 1\n// new note\nvar d = 1\n",
+			cfg:   cfgWith(0, 0.5),
+			added: lines(5),
+			want:  nil,
+		},
+		{
+			name:    "comment-only change flagged when the file is over",
+			src:     "package p\n// old\n// old\nvar x = 1\n// new\n// new\n",
+			cfg:     cfgWith(0, 0.5),
+			added:   lines(5, 6),
+			want:    []wantFinding{{RuleRatio, 1}},
+			message: "comment-to-code ratio 2.00",
+		},
+		{
+			name:  "mixed change with a good ratio passes despite the file",
+			src:   "// old\n// old\n// old\n// old\npackage p\nvar a = 1\n// doc\nvar b = 1\nvar c = 1\nvar d = 1\nvar e = 1\n",
+			cfg:   cfgWith(0, 0.5),
+			added: lines(7, 8, 9, 10, 11),
+			want:  nil,
+		},
+		{
+			name:    "mixed change with a bad ratio is flagged on its own",
+			src:     "package p\nvar a = 1\nvar b = 1\n// y1\n// y2\n// y3\n// y4\nvar c = 1\n",
+			cfg:     cfgWith(0, 0.5),
+			added:   lines(4, 5, 6, 7, 8),
+			want:    []wantFinding{{RuleRatio, 4}},
+			message: "ratio of the change 4.00",
+		},
+		{
+			name:  "added header stays out of the change ratio",
+			src:   "// Copyright Yap Authors.\n// Licensed under Apache.\n\npackage p\nvar x = 1\nvar y = 1\n",
+			cfg:   DefaultConfig(),
+			added: lines(1, 2, 3, 6),
+			want:  nil,
+		},
+		{
+			name:  "pure deletion yields nothing",
+			src:   "package p\n\n// a\n// b\n// c\nvar x = 1\n",
+			cfg:   cfgWith(2, 0.1),
+			added: lines(),
+			want:  nil,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fi := parse(t, tt.src)
+			got := AnalyzeFileDiff(fi.Fset, fi.File, fi.Src, tt.cfg, tt.added)
+			if len(got) != len(tt.want) {
+				t.Fatalf("got %d findings %+v, want %d %+v", len(got), got, len(tt.want), tt.want)
+			}
+			for i, w := range tt.want {
+				if got[i].Rule != w.rule || got[i].Position.Line != w.line {
+					t.Errorf("finding %d: got %s at line %d (%s), want %s at line %d",
+						i, got[i].Rule, got[i].Position.Line, got[i].Message, w.rule, w.line)
+				}
+			}
+			if tt.message != "" && (len(got) == 0 || !strings.Contains(got[0].Message, tt.message)) {
+				t.Errorf("message = %q, want containing %q", got[0].Message, tt.message)
+			}
+		})
+	}
+}
+
 func TestAnalyzeSourceParseError(t *testing.T) {
 	if _, err := AnalyzeSource("bad.go", []byte("not go\n"), DefaultConfig()); err == nil {
 		t.Fatal("want parse error, got nil")

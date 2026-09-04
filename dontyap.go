@@ -58,10 +58,19 @@ type Finding struct {
 // AnalyzeFile runs all rules over a file parsed with parser.ParseComments
 // under fset. src must be the bytes the file was parsed from.
 func AnalyzeFile(fset *token.FileSet, file *ast.File, src []byte, cfg Config) []Finding {
+	return AnalyzeFileDiff(fset, file, src, cfg, nil)
+}
+
+// AnalyzeFileDiff analyzes one changed file: added holds the 1-based
+// physical lines a change added or rewrote (nil means whole-file mode).
+// Block findings are limited to touched blocks. The ratio judges a new or
+// comment-only change by the whole file and a mixed change by its own
+// added lines.
+func AnalyzeFileDiff(fset *token.FileSet, file *ast.File, src []byte, cfg Config, added map[int]bool) []Finding {
 	fi := FileInfo{Fset: fset, File: file, Src: src}
 	blocks := blocksOf(fi, classify)
-	findings := checkBlockLines(fi, blocks, cfg)
-	findings = append(findings, checkRatio(fi, fileWindows(fi, blocks), cfg)...)
+	findings := checkBlockLines(fi, blocks, cfg, added)
+	findings = append(findings, checkRatio(fi, ratioWindows(fi, blocks, added), cfg)...)
 	sort.Slice(findings, func(i, j int) bool {
 		a, b := findings[i].Position, findings[j].Position
 		if a.Line != b.Line {
