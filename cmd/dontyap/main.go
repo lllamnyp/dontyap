@@ -20,10 +20,10 @@ import (
 )
 
 func main() {
-	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }
 
-func run(args []string, stdout, stderr io.Writer) int {
+func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fl := flag.NewFlagSet("dontyap", flag.ContinueOnError)
 	fl.SetOutput(stderr)
 	var (
@@ -32,6 +32,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		maxBlock   = fl.Int("max-block-lines", -1, "max comment-block lines for the default class, 0 disables")
 		maxRatio   = fl.Float64("max-ratio", -1, "max comment-to-code ratio, 0 disables")
 		includeGen = fl.Bool("include-generated", false, "lint generated files too")
+		diffBase   = fl.String("diff", "", "judge only the changes since this git revision (or range)")
+		diffFile   = fl.String("diff-file", "", "judge only the changes in this unified diff, - for stdin")
 	)
 	fl.Usage = func() {
 		fmt.Fprintln(stderr, "usage: dontyap [flags] <file|dir|dir/...>...")
@@ -40,7 +42,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if err := fl.Parse(args); err != nil {
 		return 2
 	}
-	if fl.NArg() == 0 {
+	if *diffBase != "" && *diffFile != "" {
+		fmt.Fprintln(stderr, "dontyap: -diff and -diff-file are mutually exclusive")
+		return 2
+	}
+	diffMode := *diffBase != "" || *diffFile != ""
+	if fl.NArg() == 0 && !diffMode {
 		fl.Usage()
 		return 2
 	}
@@ -63,10 +70,26 @@ func run(args []string, stdout, stderr io.Writer) int {
 		cfg.Ratio.Max = new(*maxRatio)
 	}
 
-	files, err := collectFiles(fl.Args())
-	if err != nil {
-		fmt.Fprintf(stderr, "dontyap: %v\n", err)
-		return 2
+	var diffLines map[string]map[int]bool
+	if diffMode {
+		diffLines, err = loadDiff(*diffBase, *diffFile, stdin)
+		if err != nil {
+			fmt.Fprintf(stderr, "dontyap: %v\n", err)
+			return 2
+		}
+	}
+	var files []string
+	if fl.NArg() > 0 {
+		files, err = collectFiles(fl.Args())
+		if err != nil {
+			fmt.Fprintf(stderr, "dontyap: %v\n", err)
+			return 2
+		}
+	} else {
+		files = filesFromDiff(diffLines)
+	}
+	if diffMode {
+		files = changedOnly(files, diffLines)
 	}
 	gitGen := map[string]bool{}
 	if !*includeGen {
@@ -95,7 +118,11 @@ func run(args []string, stdout, stderr io.Writer) int {
 		if !*includeGen && ast.IsGenerated(f) {
 			continue
 		}
-		findings = append(findings, dontyap.AnalyzeFile(fset, f, src, cfg)...)
+		var added map[int]bool
+		if diffMode {
+			added = addedFor(diffLines, name)
+		}
+		findings = append(findings, dontyap.AnalyzeFileDiff(fset, f, src, cfg, added)...)
 	}
 
 	if *format == "json" {
