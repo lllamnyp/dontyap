@@ -17,6 +17,7 @@ import (
 	"strings"
 
 	"github.com/lllamnyp/dontyap"
+	"github.com/lllamnyp/dontyap/yamlscan"
 )
 
 func main() {
@@ -109,6 +110,17 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			failed = true
 			continue
 		}
+		var added map[int]bool
+		if diffMode {
+			added = addedFor(diffLines, name)
+		}
+		if isYAML(name) {
+			if !*includeGen && yamlscan.IsGenerated(src) {
+				continue
+			}
+			findings = append(findings, yamlscan.Analyze(name, src, cfg, added)...)
+			continue
+		}
 		f, err := parser.ParseFile(fset, name, src, parser.ParseComments|parser.SkipObjectResolution)
 		if err != nil {
 			fmt.Fprintf(stderr, "dontyap: %v\n", err)
@@ -117,10 +129,6 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 		if !*includeGen && ast.IsGenerated(f) {
 			continue
-		}
-		var added map[int]bool
-		if diffMode {
-			added = addedFor(diffLines, name)
 		}
 		findings = append(findings, dontyap.AnalyzeFileDiff(fset, f, src, cfg, added)...)
 	}
@@ -180,7 +188,7 @@ func collectFiles(args []string) ([]string, error) {
 				}
 				return nil
 			}
-			if strings.HasSuffix(path, ".go") {
+			if lintable(path) {
 				files = append(files, path)
 			}
 			return nil
@@ -212,6 +220,14 @@ func generatedByGitattributes(files []string) map[string]bool {
 		}
 	}
 	return gen
+}
+
+func isYAML(path string) bool {
+	return strings.HasSuffix(path, ".yaml") || strings.HasSuffix(path, ".yml")
+}
+
+func lintable(path string) bool {
+	return strings.HasSuffix(path, ".go") || isYAML(path)
 }
 
 // skipDir mirrors go tool conventions: vendor, testdata, and dot or

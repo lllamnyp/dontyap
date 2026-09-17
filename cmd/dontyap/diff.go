@@ -151,7 +151,7 @@ func filesFromDiff(diffLines map[string]map[int]bool) []string {
 	cwd, _ := os.Getwd()
 	var files []string
 	for p, ls := range diffLines {
-		if len(ls) == 0 || !strings.HasSuffix(p, ".go") || !statExists(p) {
+		if len(ls) == 0 || !lintable(p) || !statExists(p) {
 			continue
 		}
 		if cwd != "" {
