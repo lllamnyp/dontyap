@@ -1,8 +1,8 @@
 # dontyap
 
-Don't Yap! — a linter that keeps Go comments terse. Comments that ramble,
-restate the code, or bury the one useful sentence in a paragraph are defects;
-dontyap makes two of them mechanically detectable:
+Don't Yap! — a linter that keeps Go and YAML comments terse. Comments that
+ramble, restate the code, or bury the one useful sentence in a paragraph are
+defects; dontyap makes two of them mechanically detectable:
 
 - **max-block-lines** — a comment block longer than its line budget.
 - **max-ratio** — a file whose comment-to-code line ratio is too high.
@@ -23,14 +23,14 @@ dontyap ./...
 dontyap -format json pkg file.go
 ```
 
-Directories are walked recursively; `dir/...` works too. `vendor`,
-`testdata`, and dot or underscore directories are skipped, as the go tool
-does; explicitly named paths are always walked.
+Directories are walked recursively for `.go`, `.yaml`, and `.yml` files;
+`dir/...` works too. `vendor`, `testdata`, and dot or underscore directories
+are skipped, as the go tool does; explicitly named paths are always walked.
 
 Generated files are skipped: those with the standard
-`// Code generated ... DO NOT EDIT.` marker, and — when running inside a git
-repository — those with the `linguist-generated` attribute in
-`.gitattributes`. `-include-generated` lints them anyway.
+`// Code generated ... DO NOT EDIT.` marker (`#` for YAML), and — when
+running inside a git repository — those with the `linguist-generated`
+attribute in `.gitattributes`. `-include-generated` lints them anyway.
 
 Exit codes: 0 clean, 1 findings, 2 error (bad flags or config, unreadable or
 unparsable file).
@@ -91,6 +91,14 @@ line with code and a trailing comment counts as both; blank lines are
 neither. The window is a config key because per-declaration windows are on
 the roadmap.
 
+**YAML** follows the same rules through a tokenizer, not a parser: grouping
+and line accounting are as above, a `#` inside a quoted or block scalar is
+content, `---` separators are code, and malformed YAML (a helm template,
+say) degrades to a best-effort scan instead of an error. License headers and
+comment-only files land in the same `header` and `docfile` classes; classes
+for the YAML-specific shapes — `values.yaml` documentation, templates,
+marker comments — are still open questions.
+
 ## Diff mode
 
 `-diff <rev>` (or `-diff-file`) judges only what a change did, so dontyap
@@ -146,5 +154,6 @@ plugins. The root package is pure stdlib; only the adapter imports x/tools.
 ## Roadmap
 
 More classes: godoc (bigger budget), inline comments (smallest budget),
-directives like `//go:generate` (exempt); `//dontyap:ignore` suppression;
+directives like `//go:generate` (exempt); YAML-specific classes (helm
+`values.yaml` docs, template comments); `//dontyap:ignore` suppression;
 per-declaration ratio windows.
