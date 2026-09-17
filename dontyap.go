@@ -7,7 +7,6 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"sort"
 )
 
 // Class labels a comment block for per-class budgets. The MVP classifies
@@ -68,17 +67,20 @@ func AnalyzeFile(fset *token.FileSet, file *ast.File, src []byte, cfg Config) []
 // added lines.
 func AnalyzeFileDiff(fset *token.FileSet, file *ast.File, src []byte, cfg Config, added map[int]bool) []Finding {
 	fi := FileInfo{Fset: fset, File: file, Src: src}
-	blocks := blocksOf(fi, classify)
-	findings := checkBlockLines(fi, blocks, cfg, added)
-	findings = append(findings, checkRatio(fi, ratioWindows(fi, blocks, added), cfg)...)
-	sort.Slice(findings, func(i, j int) bool {
-		a, b := findings[i].Position, findings[j].Position
-		if a.Line != b.Line {
-			return a.Line < b.Line
-		}
-		return a.Column < b.Column
-	})
-	return findings
+	tf := fset.File(file.Pos())
+	nf := File{Name: tf.Name(), Code: codeLines(tf.Name(), src), FileStart: tf.Pos(0)}
+	for _, b := range blocksOf(fi, classify) {
+		nf.Blocks = append(nf.Blocks, CommentBlock{
+			Class:       b.Class,
+			StartLine:   b.StartLine,
+			EndLine:     b.EndLine,
+			Position:    fset.Position(b.Group.Pos()),
+			EndPosition: fset.Position(b.Group.End()),
+			Pos:         b.Group.Pos(),
+			End:         b.Group.End(),
+		})
+	}
+	return nf.Analyze(cfg, added)
 }
 
 // AnalyzeSource parses src and runs AnalyzeFile on it.

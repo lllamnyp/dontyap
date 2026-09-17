@@ -25,6 +25,10 @@ func classify(fi FileInfo, g *ast.CommentGroup) Class {
 
 var headerText = regexp.MustCompile(`(?i)(\bcopyright\b|\blicen[cs]|\ball rights reserved\b)`)
 
+// IsLicenseText reports whether comment text reads like a license header,
+// for frontends classifying their own headers.
+func IsLicenseText(text string) bool { return headerText.MatchString(text) }
+
 // classifyHeader marks the file's first comment group as a license header
 // when it sits above the package clause and reads like one.
 func classifyHeader(fi FileInfo, g *ast.CommentGroup) Class {

@@ -10,34 +10,24 @@ const (
 	RuleRatio      = "max-ratio"
 )
 
-// touches reports whether any of the block's lines is in the set.
-func (b Block) touches(lines map[int]bool) bool {
-	for l := b.StartLine; l <= b.EndLine; l++ {
-		if lines[l] {
-			return true
-		}
-	}
-	return false
-}
-
-func checkBlockLines(fi FileInfo, blocks []Block, cfg Config, added map[int]bool) []Finding {
+func checkBlockLines(blocks []CommentBlock, cfg Config, added map[int]bool) []Finding {
 	var findings []Finding
 	for _, b := range blocks {
 		max := cfg.maxBlockLines(b.Class)
-		if max <= 0 || b.Lines() <= max {
+		if max <= 0 || b.lines() <= max {
 			continue
 		}
 		if added != nil && !b.touches(added) {
 			continue
 		}
 		findings = append(findings, Finding{
-			Pos:         b.Group.Pos(),
-			End:         b.Group.End(),
-			Position:    fi.Fset.Position(b.Group.Pos()),
-			EndPosition: fi.Fset.Position(b.Group.End()),
+			Pos:         b.Pos,
+			End:         b.End,
+			Position:    b.Position,
+			EndPosition: b.EndPosition,
 			Rule:        RuleBlockLines,
 			Class:       b.Class,
-			Message:     fmt.Sprintf("comment block is %d lines, max %d", b.Lines(), max),
+			Message:     fmt.Sprintf("comment block is %d lines, max %d", b.lines(), max),
 		})
 	}
 	return findings
@@ -47,6 +37,7 @@ func checkBlockLines(fi FileInfo, blocks []Block, cfg Config, added map[int]bool
 // class so config can exempt classes from the numerator.
 type window struct {
 	pos       token.Pos
+	position  token.Position
 	scope     string // "file" or "change"
 	codeLines int
 	byClass   map[Class]int
@@ -56,33 +47,32 @@ type window struct {
 // fully rewritten files, and comment-only changes get one file window: the
 // file itself must stay compliant. A change adding both code and comments is
 // judged on its added lines alone.
-func ratioWindows(fi FileInfo, blocks []Block, added map[int]bool) []window {
-	tf := fi.Fset.File(fi.File.Pos())
-	code := codeLines(tf.Name(), fi.Src)
+func ratioWindows(f File, added map[int]bool) []window {
 	file := window{
-		pos:       tf.Pos(0),
+		pos:       f.FileStart,
+		position:  token.Position{Filename: f.Name, Line: 1, Column: 1},
 		scope:     "file",
-		codeLines: len(code),
-		byClass:   commentLinesByClass(blocks, nil),
+		codeLines: len(f.Code),
+		byClass:   commentLinesByClass(f.Blocks, nil),
 	}
 	if added == nil {
 		return []window{file}
 	}
 	addedCode := 0
-	for l := range code {
+	for l := range f.Code {
 		if added[l] {
 			addedCode++
 		}
 	}
-	addedByClass := commentLinesByClass(blocks, added)
+	addedByClass := commentLinesByClass(f.Blocks, added)
 	if addedCode == 0 && len(addedByClass) == 0 {
 		return nil
 	}
-	if addedCode == 0 || addedCode == len(code) {
+	if addedCode == 0 || addedCode == len(f.Code) {
 		return []window{file}
 	}
 	return []window{{
-		pos:       firstAddedCommentPos(tf, blocks, added),
+		position:  firstAddedCommentPosition(f, added),
 		scope:     "change",
 		codeLines: addedCode,
 		byClass:   addedByClass,
@@ -91,7 +81,7 @@ func ratioWindows(fi FileInfo, blocks []Block, added map[int]bool) []window {
 
 // commentLinesByClass tallies distinct comment lines per class, restricted
 // to the given line set when it is non-nil.
-func commentLinesByClass(blocks []Block, only map[int]bool) map[Class]int {
+func commentLinesByClass(blocks []CommentBlock, only map[int]bool) map[Class]int {
 	seen := make(map[int]bool)
 	byClass := make(map[Class]int)
 	for _, b := range blocks {
@@ -105,18 +95,18 @@ func commentLinesByClass(blocks []Block, only map[int]bool) map[Class]int {
 	return byClass
 }
 
-func firstAddedCommentPos(tf *token.File, blocks []Block, added map[int]bool) token.Pos {
-	for _, b := range blocks {
+func firstAddedCommentPosition(f File, added map[int]bool) token.Position {
+	for _, b := range f.Blocks {
 		for l := b.StartLine; l <= b.EndLine; l++ {
-			if added[l] && l <= tf.LineCount() {
-				return tf.LineStart(l)
+			if added[l] {
+				return token.Position{Filename: f.Name, Line: l, Column: 1}
 			}
 		}
 	}
-	return tf.Pos(0)
+	return token.Position{Filename: f.Name, Line: 1, Column: 1}
 }
 
-func checkRatio(fi FileInfo, ws []window, cfg Config) []Finding {
+func checkRatio(ws []window, cfg Config) []Finding {
 	max := cfg.ratioMax()
 	if max <= 0 {
 		return nil
@@ -132,14 +122,14 @@ func checkRatio(fi FileInfo, ws []window, cfg Config) []Finding {
 		if counted == 0 {
 			continue
 		}
-		f := Finding{
+		fd := Finding{
 			Pos:      w.pos,
-			Position: fi.Fset.Position(w.pos),
+			Position: w.position,
 			Rule:     RuleRatio,
 		}
 		if w.codeLines == 0 {
-			f.Message = fmt.Sprintf("file is all comments (%d comment lines, 0 code lines)", counted)
-			findings = append(findings, f)
+			fd.Message = fmt.Sprintf("file is all comments (%d comment lines, 0 code lines)", counted)
+			findings = append(findings, fd)
 			continue
 		}
 		ratio := float64(counted) / float64(w.codeLines)
@@ -147,13 +137,13 @@ func checkRatio(fi FileInfo, ws []window, cfg Config) []Finding {
 			continue
 		}
 		if w.scope == "change" {
-			f.Message = fmt.Sprintf("comment-to-code ratio of the change %.2f exceeds max %.2f (%d added comment lines, %d added code lines)",
+			fd.Message = fmt.Sprintf("comment-to-code ratio of the change %.2f exceeds max %.2f (%d added comment lines, %d added code lines)",
 				ratio, max, counted, w.codeLines)
 		} else {
-			f.Message = fmt.Sprintf("comment-to-code ratio %.2f exceeds max %.2f (%d comment lines, %d code lines)",
+			fd.Message = fmt.Sprintf("comment-to-code ratio %.2f exceeds max %.2f (%d comment lines, %d code lines)",
 				ratio, max, counted, w.codeLines)
 		}
-		findings = append(findings, f)
+		findings = append(findings, fd)
 	}
 	return findings
 }

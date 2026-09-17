@@ -434,9 +434,8 @@ func TestAnalyzeSourceParseError(t *testing.T) {
 }
 
 func TestCheckRatioNoCode(t *testing.T) {
-	fi := parse(t, "package p\n\n// a\n")
-	ws := []window{{pos: fi.File.Pos(), codeLines: 0, byClass: map[Class]int{ClassDefault: 3}}}
-	got := checkRatio(fi, ws, cfgWith(0, 0.5))
+	ws := []window{{position: token.Position{Filename: "test.go", Line: 1, Column: 1}, codeLines: 0, byClass: map[Class]int{ClassDefault: 3}}}
+	got := checkRatio(ws, cfgWith(0, 0.5))
 	if len(got) != 1 || got[0].Rule != RuleRatio {
 		t.Fatalf("got %+v, want one %s finding", got, RuleRatio)
 	}
